@@ -1,0 +1,53 @@
+# Tags and publishes a GitHub release when VERSION changes on main. To release,
+# bump VERSION (semantic versioning) and push. A version that already has a
+# tag is skipped, so re-runs are harmless.
+name: release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - VERSION
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Tag and release a new version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version=$(tr -d '[:space:]' < VERSION)
+          tag="v$version"
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            echo "$tag already exists; nothing to release."
+            exit 0
+          fi
+          prev=$(git describe --tags --abbrev=0 2>/dev/null || true)
+          {
+            echo "**Commits:**"
+            if [ -n "$prev" ]; then
+              git log --first-parent --reverse --format='- %s' "$prev..HEAD"
+            else
+              git log --first-parent --reverse --format='- %s'
+            fi
+            if [ -n "$prev" ]; then
+              echo
+              echo "Full changelog: https://github.com/$REPO/compare/$prev...$tag"
+            fi
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" --notes-file "$RUNNER_TEMP/notes.md" --latest
